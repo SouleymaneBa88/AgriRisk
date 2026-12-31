@@ -1,5 +1,5 @@
 import { computed, watch } from 'vue'
-import { fetchForecastByRegion, fetchWeatherByRegion, getMessageErreurMeteo } from '@/services/climatService'
+import { chargerMeteo, getMessageErreurMeteo } from '@/services/climatService'
 import { getRegionFromPosition } from '@/services/geolocalisationService'
 // import { getRecommendations } from '@/services/recommendationLLM'
 import {
@@ -85,10 +85,7 @@ export function useClimat() {
       setSelectedRegion(regionId)
       setWeatherLoading()
 
-      const [nextWeather, nextForecast] = await Promise.all([
-        fetchWeatherByRegion(state.region),
-        fetchForecastByRegion(state.region),
-      ])
+      const { weather: nextWeather, forecast: nextForecast } = await chargerMeteo(state.region)
 
       if (demande !== derniereDemande) return
 
