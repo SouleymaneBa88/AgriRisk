@@ -1,131 +1,52 @@
 import { evaluerChamp } from '@/services/riskService'
 
-const OPENWEATHER_BASE_URL = 'https://api.openweathermap.org/data/2.5/weather'
-const OPENWEATHER_FORECAST_URL = 'https://api.openweathermap.org/data/2.5/forecast'
+// Fonction Netlify (netlify/functions/meteo.mjs) : elle seule connaît la clé API.
+const URL_METEO = '/api/meteo'
 
 /**
  * Erreur métier utilisée pour convertir les erreurs OpenWeatherMap, réseau
  * ou configuration en codes faciles à afficher dans l'interface.
  */
 export class ErreurApiMeteo extends Error {
-  constructor(message, code, statusCode = null, details = null) {
+  constructor(message, code, statusCode = null) {
     super(message)
     this.name = 'ErreurApiMeteo'
     this.code = code
     this.statusCode = statusCode
-    this.details = details
   }
 }
 
 /**
- * Récupère la clé API OpenWeatherMap depuis les variables Vite.
+ * Charge la météo actuelle et les prévisions sur 5 jours d'une région.
  *
- * @returns {string} Clé API à utiliser dans les requêtes météo.
- * @throws {ErreurApiMeteo} Si la variable VITE_OPENWEATHER_API_KEY est absente.
+ * @param {object} region Région sélectionnée, avec au minimum id et name.
+ * @returns {Promise<{weather: object, forecast: Array<object>}>}
+ * @throws {ErreurApiMeteo} Si la région, le réseau ou le service météo échoue.
  */
-export function getOpenWeatherApiKey() {
-  const apiKey = import.meta.env.VITE_OPENWEATHER_API_KEY
-
-  if (!apiKey) {
-    throw new ErreurApiMeteo(
-      'La clé API OpenWeatherMap n\'est pas configurée.',
-      'missing_api_key'
-    )
-  }
-
-  return apiKey
-}
-
-/**
- * Charge la météo actuelle d'une région depuis OpenWeatherMap.
- *
- * @param {object} region Région sélectionnée, avec au minimum id, name, lat et lon.
- * @param {AbortSignal} [signal] Signal optionnel pour annuler la requête fetch.
- * @returns {Promise<object>} Données météo normalisées pour le dashboard.
- * @throws {ErreurApiMeteo} Si la région, la configuration ou l'appel API échoue.
- */
-export async function fetchWeatherByRegion(region, signal) {
-  if (!region?.lat || !region?.lon) {
-    throw new ErreurApiMeteo('Cette région ne possède pas de coordonnées.', 'invalid_region')
-  }
-
-  const apiKey = getOpenWeatherApiKey()
-  const url = new URL(OPENWEATHER_BASE_URL)
-
-  url.searchParams.set('lat', region.lat)
-  url.searchParams.set('lon', region.lon)
-  url.searchParams.set('units', 'metric')
-  url.searchParams.set('lang', 'fr')
-  url.searchParams.set('appid', apiKey)
-
+export async function chargerMeteo(region) {
+  let response
   try {
-    const response = await fetch(url, { signal })
-
-    if (!response.ok) {
-      throw await creerErreurApiMeteo(response)
-    }
-
-    const data = await response.json()
-    return normaliserDonneesMeteo(data, region)
-  } catch (error) {
-    if (error?.name === 'AbortError') {
-      throw new ErreurApiMeteo('Le chargement météo a été annulé.', 'aborted')
-    }
-
-    if (error instanceof ErreurApiMeteo) {
-      throw error
-    }
-
-    throw new ErreurApiMeteo(
-      'Impossible de contacter OpenWeatherMap. Vérifiez votre connexion.',
-      'network_error'
-    )
-  }
-}
-
-/**
- * Charge la prévision météo sur 5 jours et la regroupe en un point par jour.
- *
- * @param {object} region Région sélectionnée, avec au minimum id, name, lat et lon.
- * @param {AbortSignal} [signal] Signal optionnel pour annuler la requête fetch.
- * @returns {Promise<Array<object>>} Points journaliers pour la courbe du dashboard.
- */
-export async function fetchForecastByRegion(region, signal) {
-  if (!region?.lat || !region?.lon) {
-    throw new ErreurApiMeteo('Cette région ne possède pas de coordonnées.', 'invalid_region')
+    response = await fetch(`${URL_METEO}?region=${encodeURIComponent(region.id)}`, {
+      signal: AbortSignal.timeout(20000),
+    })
+  } catch {
+    throw new ErreurApiMeteo('Service météo injoignable.', 'network_error')
   }
 
-  const apiKey = getOpenWeatherApiKey()
-  const url = new URL(OPENWEATHER_FORECAST_URL)
-
-  url.searchParams.set('lat', region.lat)
-  url.searchParams.set('lon', region.lon)
-  url.searchParams.set('units', 'metric')
-  url.searchParams.set('lang', 'fr')
-  url.searchParams.set('appid', apiKey)
-
+  let data = null
   try {
-    const response = await fetch(url, { signal })
+    data = await response.json()
+  } catch {
+    // Réponse illisible : traitée comme une erreur du service ci-dessous.
+  }
 
-    if (!response.ok) {
-      throw await creerErreurApiMeteo(response)
-    }
+  if (!response.ok || !data?.actuel) {
+    throw new ErreurApiMeteo('Le service météo a répondu par une erreur.', data?.code ?? 'api_error', response.status)
+  }
 
-    const data = await response.json()
-    return normaliserPrevisionsMeteo(data)
-  } catch (error) {
-    if (error?.name === 'AbortError') {
-      throw new ErreurApiMeteo('Le chargement météo a été annulé.', 'aborted')
-    }
-
-    if (error instanceof ErreurApiMeteo) {
-      throw error
-    }
-
-    throw new ErreurApiMeteo(
-      'Impossible de contacter OpenWeatherMap. Vérifiez votre connexion.',
-      'network_error'
-    )
+  return {
+    weather: normaliserDonneesMeteo(data.actuel, region),
+    forecast: normaliserPrevisionsMeteo(data.previsions),
   }
 }
 
@@ -136,88 +57,21 @@ export async function fetchForecastByRegion(region, signal) {
  * @returns {string} Message prêt à afficher dans l'interface.
  */
 export function getMessageErreurMeteo(error) {
-  if (error?.name === 'AbortError') {
-    return 'Le chargement météo a été annulé.'
-  }
-
   switch (error?.code) {
     case 'missing_api_key':
-      return 'La clé API OpenWeatherMap est manquante. Ajoutez VITE_OPENWEATHER_API_KEY dans .env.local.'
     case 'unauthorized':
-    case 'forbidden':
-      return 'La clé API OpenWeatherMap est invalide ou refusée.'
+      return 'Le service météo est mal configuré. Prévenez le responsable du site.'
     case 'not_found':
-      return 'Aucune donnée météo n\'a été trouvée pour cette région.'
+      return "Aucune donnée météo n'a été trouvée pour cette région."
     case 'rate_limit':
-      return 'Trop de requêtes ont été envoyées à OpenWeatherMap. Réessayez plus tard.'
+      return 'Trop de demandes ont été envoyées au service météo. Réessayez dans quelques minutes.'
     case 'network_error':
-      return 'Impossible de contacter OpenWeatherMap. Vérifiez votre connexion internet.'
+      return 'Impossible de charger la météo. Vérifiez votre connexion internet.'
     case 'invalid_region':
       return 'La région sélectionnée ne peut pas être utilisée pour charger la météo.'
     default:
-      return error?.message || 'Une erreur inattendue est survenue pendant le chargement météo.'
+      return 'Le service météo ne répond pas correctement. Réessayez dans quelques minutes.'
   }
-}
-
-/**
- * Convertit une réponse HTTP OpenWeatherMap non réussie en ErreurApiMeteo.
- *
- * @param {Response} response Réponse fetch avec statut HTTP en erreur.
- * @returns {Promise<ErreurApiMeteo>} Erreur enrichie avec le statut et le payload API.
- */
-async function creerErreurApiMeteo(response) {
-  let payload = {}
-
-  try {
-    payload = await response.json()
-  } catch {
-    payload = {}
-  }
-
-  const status = response.status
-
-  if (status === 401) {
-    return new ErreurApiMeteo(
-      'La clé API OpenWeatherMap est invalide ou refusée.',
-      'unauthorized',
-      status,
-      payload
-    )
-  }
-
-  if (status === 403) {
-    return new ErreurApiMeteo(
-      'L\'accès à OpenWeatherMap est refusé.',
-      'forbidden',
-      status,
-      payload
-    )
-  }
-
-  if (status === 404) {
-    return new ErreurApiMeteo(
-      'Aucune donnée météo n\'a été trouvée pour cette région.',
-      'not_found',
-      status,
-      payload
-    )
-  }
-
-  if (status === 429) {
-    return new ErreurApiMeteo(
-      'Trop de requêtes ont été envoyées à OpenWeatherMap.',
-      'rate_limit',
-      status,
-      payload
-    )
-  }
-
-  return new ErreurApiMeteo(
-    payload.message || 'OpenWeatherMap a retourné une erreur inattendue.',
-    'api_error',
-    status,
-    payload
-  )
 }
 
 /**
