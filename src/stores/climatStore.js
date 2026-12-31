@@ -1,6 +1,6 @@
 import { reactive } from 'vue'
 import { getRegionById } from '@/data/regions'
-import { calculateAgriculturalRisk } from '@/services/riskService'
+import { creerJour } from '@/services/climatService'
 
 export const DEFAULT_REGION_ID = 'SNDK'
 
@@ -83,12 +83,16 @@ export function setWeatherLoading() {
  */
 export async function setWeatherSuccess(weather, forecast = [], source = 'manuel', geolocationMessage = null) {
   state.weather = weather
-  state.forecast = forecast
+  // Aujourd'hui = le relevé du moment et ce qui est encore prévu dans la journée.
+  const date = weather.creneau.t.slice(0, 10)
+  const prevu = forecast.find((jour) => jour.date === date)
+  const aujourdhui = creerJour(date, prevu?.creneaux ?? [], weather.creneau)
+  state.forecast = [aujourdhui, ...forecast.filter((jour) => jour.date > date)].slice(0, 5)
   state.loading = false
   state.error = null
   state.source = source
   state.geolocationMessage = geolocationMessage
-  state.risk = calculateAgriculturalRisk(weather)
+  state.risk = aujourdhui.risk
 }
 
 /**

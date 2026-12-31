@@ -1,117 +1,76 @@
-const RISK_LEVELS = [
-  { max: 24, label: 'Faible', color: '#2f9e44', tone: 'low' },
-  { max: 49, label: 'Modere', color: '#f08c00', tone: 'medium' },
-  { max: 74, label: 'Eleve', color: '#e03131', tone: 'high' },
-  { max: 100, label: 'Critique', color: '#862e9c', tone: 'critical' },
+import { estNombre, evaluer, expliquer, interpoler, nombre } from './outilsRisque.js'
+
+/**
+ * Risque agricole, à partir des créneaux de 3 heures d'OpenWeatherMap :
+ * { t, temp, ressenti, humidite, rafale (km/h), pluie (mm en 3 h), code }.
+ *
+ * Seuils indicatifs, à faire valider par un agronome ou l'ANACIM.
+ */
+const SEUILS = {
+  chaleur: [[32, 0], [36, 25], [40, 50], [44, 75], [50, 100]],
+  averse: [[8, 0], [20, 25], [35, 50], [60, 75], [90, 100]],
+  pluie: [[5, 0], [20, 25], [40, 50], [80, 75], [120, 100]],
+  rafales: [[30, 0], [45, 25], [60, 50], [80, 75], [100, 100]],
+  // L'air sec et l'humidité fatiguent les cultures sans danger immédiat : ils ne
+  // dépassent pas le niveau modéré, sinon l'alerte serait permanente en saison sèche.
+  airSec: [[10, 40], [20, 25], [30, 0]],
+  humidite: [[5, 0], [10, 25], [18, 45]],
+}
+
+// Codes OpenWeatherMap : 200 à 232 pour les orages.
+const ORAGES_FORTS = [202, 212, 221, 232]
+const estOrage = (code) => code >= 200 && code < 300
+
+function scoreOrage(code) {
+  if (!estNombre(code)) return null
+  if (!estOrage(code)) return 0
+  return ORAGES_FORTS.includes(code) ? 80 : 65
+}
+
+const DANGERS = [
+  { id: 'chaleur', label: 'Chaleur ressentie', requis: true, score: (c) => interpoler(SEUILS.chaleur, c.ressenti), valeur: (c) => `${nombre(c.ressenti)} °C` },
+  { id: 'rafales', label: 'Rafales', requis: true, score: (c) => interpoler(SEUILS.rafales, c.rafale), valeur: (c) => `${nombre(c.rafale)} km/h` },
+  { id: 'orage', label: 'Orage', requis: true, score: (c) => scoreOrage(c.code), valeur: (c) => (estOrage(c.code) ? 'Prévu' : 'Non prévu') },
+  { id: 'averse', label: 'Averse', score: (c) => interpoler(SEUILS.averse, c.pluie), valeur: (c) => `${nombre(c.pluie, 1)} mm en 3 h` },
+  { id: 'airSec', label: 'Air sec', score: (c) => interpoler(SEUILS.airSec, c.humidite), valeur: (c) => `${nombre(c.humidite)} % d'humidité` },
 ]
 
 /**
- * Calcule un indice de risque agricole simple a partir des mesures meteo.
- * Le score reste local et explicable: stress thermique, humidite, vent et
- * pression contribuent chacun a une part du risque total.
+ * Évalue une journée au champ. `actuel` est le relevé du moment : il compte pour
+ * les dangers, mais pas dans les cumuls, qui portent sur les créneaux prévus.
  */
-export function calculateAgriculturalRisk(weather) {
-  if (!weather) {
-    return null
-  }
-
-  const factors = [
-    buildFactor('temperature', 'Temperature', scoreTemperature(weather.temp), 'Stress thermique'),
-    buildFactor('humidity', 'Humidite', scoreHumidity(weather.humidity), 'Risque hydrique'),
-    buildFactor('wind', 'Vent', scoreWind(weather.windSpeed), 'Dessèchement'),
-    buildFactor('pressure', 'Pression', scorePressure(weather.pressure), 'Instabilite'),
-  ]
-
-  const availableFactors = factors.filter((factor) => factor.value !== null)
-
-  if (!availableFactors.length) {
-    return null
-  }
-
-  const score = Math.round(
-    availableFactors.reduce((total, factor) => total + factor.value, 0) /
-      availableFactors.length
-  )
-  const level = RISK_LEVELS.find((item) => score <= item.max) || RISK_LEVELS.at(-1)
-
-  return {
-    score,
-    label: level.label,
-    color: level.color,
-    tone: level.tone,
-    factors: availableFactors,
-    summary: getRiskSummary(score, weather),
-  }
+export function evaluerChamp(creneaux, actuel = null) {
+  const pluie = creneaux.reduce((total, c) => total + (c.pluie ?? 0), 0)
+  const heuresHumides = creneaux.filter((c) => c.humidite >= 90 && c.temp >= 20 && c.temp <= 32).length * 3
+  const cumuls = creneaux.length
+    ? [
+        { id: 'pluie', label: 'Pluie cumulée', value: interpoler(SEUILS.pluie, pluie), valeur: `${nombre(pluie)} mm`, heure: null },
+        { id: 'humidite', label: 'Air très humide', value: interpoler(SEUILS.humidite, heuresHumides), valeur: `${heuresHumides} h`, heure: null },
+      ]
+    : []
+  return evaluer(DANGERS, actuel ? [actuel, ...creneaux] : creneaux, cumuls)
 }
 
-function buildFactor(id, label, value, hint) {
-  return {
-    id,
-    label,
-    hint,
-    value,
+export function explicationChamp(risque) {
+  if (!risque || risque.score === null) {
+    return 'Il manque des données de température, de vent ou de ciel. Le niveau ne peut pas être calculé.'
   }
+  return expliquer(risque)
 }
 
-function scoreTemperature(temp) {
-  const value = toNumber(temp)
-  if (value === null) return null
-  if (value < 12) return 45
-  if (value <= 30) return 15
-  if (value <= 34) return 40
-  if (value <= 38) return 70
-  return 92
+const CONSEILS = {
+  chaleur: ['Travaillez tôt le matin et arrêtez aux heures chaudes.', "Prévoyez de l'eau et de l'ombre pour les personnes et les animaux."],
+  orage: ['Quittez le champ dès le premier tonnerre.', 'Ne vous abritez pas sous un arbre isolé.'],
+  averse: ["Reportez les semis et l'épandage d'engrais.", "Dégagez les rigoles pour évacuer l'eau."],
+  pluie: ["Dégagez les rigoles pour évacuer l'eau.", 'Mettez récoltes, semences et engrais au sec, en hauteur.'],
+  rafales: ['Attachez les bâches et tuteurez les jeunes plants.', "Ne pulvérisez pas et n'allumez pas de feu."],
+  airSec: ['Arrosez tôt le matin ou en fin de journée.', "N'allumez pas de feu près des cultures."],
+  humidite: ['Inspectez les feuilles : les champignons se développent vite.', 'Évitez de mouiller le feuillage en arrosant.'],
 }
 
-function scoreHumidity(humidity) {
-  const value = toNumber(humidity)
-  if (value === null) return null
-  if (value < 25) return 75
-  if (value <= 70) return 20
-  if (value <= 85) return 45
-  return 70
-}
-
-function scoreWind(windSpeed) {
-  const value = toNumber(windSpeed)
-  if (value === null) return null
-  if (value <= 15) return 15
-  if (value <= 30) return 40
-  if (value <= 45) return 65
-  return 90
-}
-
-function scorePressure(pressure) {
-  const value = toNumber(pressure)
-  if (value === null) return null
-  const distanceFromStable = Math.abs(value - 1013)
-  if (distanceFromStable <= 8) return 15
-  if (distanceFromStable <= 18) return 35
-  if (distanceFromStable <= 30) return 60
-  return 85
-}
-
-function getRiskSummary(score, weather) {
-  if (score >= 75) {
-    return 'Surveillance prioritaire conseillee pour les cultures sensibles.'
-  }
-
-  if (score >= 50) {
-    return 'Conditions a suivre, surtout pour les jeunes plants et les sols nus.'
-  }
-
-  if (score >= 25) {
-    return 'Risque present mais contenu avec un suivi regulier.'
-  }
-
-  if (weather?.conditionFr) {
-    return `Conditions globalement favorables: ${weather.conditionFr}.`
-  }
-
-  return 'Conditions globalement favorables pour les travaux agricoles.'
-}
-
-function toNumber(value) {
-  const number = Number(value)
-  return Number.isFinite(number) ? number : null
+export function conseilsChamp(risque) {
+  if (!risque || risque.score === null) return []
+  // Du danger le plus fort au plus faible.
+  const conseils = risque.facteurs.filter((f) => f.value >= 25).flatMap((f) => CONSEILS[f.id])
+  return conseils.length ? [...new Set(conseils)].slice(0, 4) : ['Bon moment pour les travaux courants.']
 }

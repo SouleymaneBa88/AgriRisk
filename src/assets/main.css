@@ -1,0 +1,95 @@
+:root {
+  --encre: #17322a;
+  --encre-douce: #546b63;
+  --eau: #dfe9e6;
+  --trait: #dbe4e0;
+  --surface: #ffffff;
+  --attente: #edf2f0;
+  --bouton: #17322a;
+  --bouton-survol: #28503f;
+  --sur-bouton: #ffffff;
+  --terre: #2f7355;
+  --terre-survol: #3d8b68;
+  --frontiere: #7fb29a;
+  --ombre: 0.13;
+  --soleil: #f5bd45;
+  --sur-soleil: #17322a;
+  --ligne-courbe: #9db5ac;
+
+  --risque-low: #2c7a55;
+  --risque-medium: #e0a016;
+  --risque-high: #d2521c;
+  --risque-critical: #8f1f3d;
+  --risque-null: #5c7080;
+  --sur-risque: #ffffff;
+  --sur-risque-medium: #17322a;
+
+  color-scheme: light;
+
+  font-family: 'Hanken Grotesk Variable', system-ui, sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--encre);
+  background: var(--eau);
+  -webkit-font-smoothing: antialiased;
+}
+
+[data-theme='sombre'] {
+  --encre: #e9f2ee;
+  --encre-douce: #a5bab1;
+  --eau: #0e1d18;
+  --trait: #2b443b;
+  --surface: #162a23;
+  --attente: #21392f;
+  --bouton: #e9f2ee;
+  --bouton-survol: #c9dbd3;
+  --sur-bouton: #17322a;
+  --terre: #347e5d;
+  --terre-survol: #419672;
+  --frontiere: #8cc2a9;
+  --ombre: 0.45;
+  --ligne-courbe: #5d7a6f;
+
+  --risque-low: #4fb386;
+  --risque-medium: #efb63a;
+  --risque-high: #f07a45;
+  --risque-critical: #e4587c;
+  --risque-null: #9fb3ab;
+  --sur-risque: #10201a;
+  --sur-risque-medium: #10201a;
+
+  color-scheme: dark;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; }
+h1, h2, h3, p, ul { margin: 0; padding: 0; }
+ul { list-style: none; }
+button, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+
+:focus-visible { outline: 3px solid var(--encre); outline-offset: 3px; }
+
+/* Niveau de risque : un chiffre dans la couleur du niveau. */
+.pastille {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--risque-null);
+  color: var(--sur-risque);
+  font-size: 0.8rem;
+  font-style: normal;
+  font-weight: 750;
+  line-height: 1;
+}
+.pastille--low { background: var(--risque-low); }
+.pastille--medium { background: var(--risque-medium); color: var(--sur-risque-medium); }
+.pastille--high { background: var(--risque-high); }
+.pastille--critical { background: var(--risque-critical); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}

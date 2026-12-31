@@ -1,4 +1,5 @@
-// import './assets/main.css'
+import '@fontsource-variable/hanken-grotesk'
+import './assets/main.css'
 
 import { createApp } from 'vue'
 import App from './App.vue'
