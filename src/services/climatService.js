@@ -1,4 +1,4 @@
-import { calculateAgriculturalRisk } from '@/services/riskService'
+import { evaluerChamp } from '@/services/riskService'
 
 const OPENWEATHER_BASE_URL = 'https://api.openweathermap.org/data/2.5/weather'
 const OPENWEATHER_FORECAST_URL = 'https://api.openweathermap.org/data/2.5/forecast'
@@ -230,9 +230,10 @@ async function creerErreurApiMeteo(response) {
 function normaliserDonneesMeteo(data, region) {
   const weather = Array.isArray(data.weather) ? data.weather[0] : {}
   const windDeg = Number(data.wind?.deg)
-  const windSpeed = Number(data.wind?.speed)
+  const windSpeed = msVersKmh(data.wind?.speed)
 
   return {
+    creneau: enCreneau(data),
     id: data.id || `${region.id}-${Date.now()}`,
     regionId: region.id,
     regionName: region.name,
@@ -260,55 +261,53 @@ function normaliserDonneesMeteo(data, region) {
 }
 
 /**
- * Regroupe les prévisions toutes les 3 h en moyennes journalières sur 5 jours.
+ * Données utiles au calcul du risque, pour un relevé ou un créneau de 3 heures.
+ */
+function enCreneau(item) {
+  const temp = toNullableNumber(item.main?.temp)
+  return {
+    t: new Date(item.dt * 1000).toISOString().slice(0, 16),
+    temp,
+    ressenti: toNullableNumber(item.main?.feels_like) ?? temp,
+    humidite: toNullableNumber(item.main?.humidity),
+    // Les rafales ne sont pas toujours fournies : on prend alors le vent moyen.
+    rafale: toNullableNumber(msVersKmh(item.wind?.gust ?? item.wind?.speed)),
+    // OpenWeatherMap n'envoie pas le champ rain quand il ne pleut pas.
+    pluie: item.rain?.['3h'] ?? item.rain?.['1h'] ?? 0,
+    code: toNullableNumber(item.weather?.[0]?.id),
+  }
+}
+
+/**
+ * Regroupe les créneaux de 3 h par jour. Le risque vient du pire créneau de la
+ * journée : une moyenne effacerait un orage ou un pic de chaleur.
  */
 function normaliserPrevisionsMeteo(data) {
-  const groupedByDay = new Map()
-  const items = Array.isArray(data.list) ? data.list : []
+  const parJour = new Map()
 
-  items.forEach((item) => {
-    const date = item.dt ? new Date(item.dt * 1000) : null
+  for (const item of Array.isArray(data.list) ? data.list : []) {
+    if (!item.dt) continue
+    const creneau = enCreneau(item)
+    const date = creneau.t.slice(0, 10)
+    if (!parJour.has(date)) parJour.set(date, [])
+    parJour.get(date).push(creneau)
+  }
 
-    if (!date) return
+  return Array.from(parJour, ([date, creneaux]) => creerJour(date, creneaux)).slice(0, 5)
+}
 
-    const dayKey = date.toISOString().slice(0, 10)
-    const current = groupedByDay.get(dayKey) || {
-      date,
-      temps: [],
-      humidities: [],
-      winds: [],
-      pressures: [],
-    }
-
-    pushNumber(current.temps, item.main?.temp)
-    pushNumber(current.humidities, item.main?.humidity)
-    pushNumber(current.winds, item.wind?.speed)
-    pushNumber(current.pressures, item.main?.pressure)
-    groupedByDay.set(dayKey, current)
-  })
-
-  return Array.from(groupedByDay.values())
-    .slice(0, 5)
-    .map((day) => {
-      const weather = {
-        temp: moyenne(day.temps),
-        humidity: Math.round(moyenne(day.humidities)),
-        windSpeed: moyenne(day.winds),
-        pressure: Math.round(moyenne(day.pressures)),
-      }
-
-      const risk = calculateAgriculturalRisk(weather)
-
-      return {
-        label: day.date.toLocaleDateString('fr-SN', { weekday: 'short' }),
-        date: day.date.toISOString().slice(0, 10),
-        temp: weather.temp,
-        humidity: weather.humidity,
-        windSpeed: weather.windSpeed,
-        pressure: weather.pressure,
-        riskScore: risk?.score ?? null,
-      }
-    })
+/**
+ * Résumé d'une journée pour la courbe du dashboard.
+ */
+export function creerJour(date, creneaux, actuel = null) {
+  const temperatures = [actuel, ...creneaux].map((c) => c?.temp).filter(Number.isFinite)
+  return {
+    date,
+    label: new Date(date).toLocaleDateString('fr-FR', { weekday: 'short', timeZone: 'UTC' }),
+    tempMax: temperatures.length ? Math.max(...temperatures) : null,
+    creneaux,
+    risk: evaluerChamp(creneaux, actuel),
+  }
 }
 
 /**
@@ -325,30 +324,20 @@ function arrondirNombre(value, digits = 1) {
 }
 
 /**
+ * OpenWeatherMap renvoie le vent en m/s (units=metric), alors que l'interface
+ * et les seuils de risque sont en km/h.
+ */
+function msVersKmh(vitesse) {
+  return Number(vitesse) * 3.6
+}
+
+/**
  * Convertit une valeur en nombre ou null pour éviter les NaN dans l'interface.
  */
 function toNullableNumber(value) {
+  if (value === null || value === undefined) return null
   const number = Number(value)
   return Number.isFinite(number) ? number : null
-}
-
-function pushNumber(list, value) {
-  const number = Number(value)
-
-  if (Number.isFinite(number)) {
-    list.push(number)
-  }
-}
-
-function moyenne(values) {
-  if (!values.length) {
-    return null
-  }
-
-  return arrondirNombre(
-    values.reduce((total, value) => total + value, 0) / values.length,
-    1
-  )
 }
 
 /**

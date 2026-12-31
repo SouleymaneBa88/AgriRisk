@@ -1,123 +1,182 @@
-<script>
+<script setup>
+import { computed } from 'vue'
+import { CADRE_COTE, NOMS, positionSurCarte } from '../../data/positionsNoms'
 import { senegalRegionsFromSvg } from '../../data/regionsFromSvg'
 
-export default {
-  name: 'SenegalMap',
-  props: {
-    // on reçoit l'id SVG, ex: 'SNDK'
-    selectedRegion: {
-      type: String,
-      default: null,
-    },
-  },
-  emits: ['region-select'],
-  data() {
-    return {
-      regions: senegalRegionsFromSvg,
-      hoverRegion: null,
-      labels: [
-        { id: 'SNKE', name: 'Kédougou',    cx: 813.2, cy: 626.1 },
-        { id: 'SNTC', name: 'Tambacounda', cx: 703.3, cy: 455.4 },
-        { id: 'SNKD', name: 'Kolda',       cx: 472.4, cy: 595.8 },
-        { id: 'SNSE', name: 'Sédhiou',     cx: 324.7, cy: 595.9 },
-        { id: 'SNZG', name: 'Ziguinchor',  cx: 228.7, cy: 614.8 },
-        { id: 'SNSL', name: 'Saint-Louis', cx: 440.3, cy: 90.3 },
-        { id: 'SNMT', name: 'Matam',       cx: 602.2, cy: 269 },
-        { id: 'SNKA', name: 'Kaffrine',    cx: 390.5, cy: 415.1 },
-        { id: 'SNKL', name: 'Kaolack',     cx: 274.8, cy: 467.3 },
-        { id: 'SNFK', name: 'Fatick',      cx: 212.2, cy: 381.8 },
-        { id: 'SNLG', name: 'Louga',       cx: 354.5, cy: 231.2 },
-        { id: 'SNTH', name: 'Thiès',       cx: 141.4, cy: 333.2 },
-        { id: 'SNDK', name: 'Dakar',       cx: 88.4,  cy: 325.8 },
-        { id: 'SNDB', name: 'Diourbel',    cx: 269.2, cy: 329 },
-      ],
-    }
-  },
-  methods: {
-    onRegionClick(regionId) {
-      this.$emit('region-select', regionId)
-    },
-    regionClass(regionId) {
-      return [
-        'region',
-        { 'region--selected': this.selectedRegion === regionId },
-        { 'region--hover': this.hoverRegion === regionId },
-      ]
-    },
-  },
-}
+const props = defineProps({
+  mode: { type: String, default: 'terre' },
+  // on reçoit l'id SVG, ex: 'SNDK'
+  selectedRegion: { type: String, default: null },
+  quais: { type: Array, default: () => [] },
+  selectedQuai: { type: String, default: null },
+})
+const emit = defineEmits(['region-select', 'quai-select'])
+
+const regions = senegalRegionsFromSvg
+
+const { gauche, haut, droite, bas } = CADRE_COTE
+const cadre = computed(() =>
+  props.mode === 'mer' ? `${gauche} ${haut} ${droite - gauche} ${bas - haut}` : '-75 25 1085 690',
+)
+const reperes = computed(() => props.quais.map((quai) => ({ ...quai, ...positionSurCarte(quai) })))
 </script>
 
 <template>
   <svg
-    baseProfile="tiny"
-    class="w-full h-auto max-h-[400px] md:max-h-[460px]"
-    stroke="#ffffff"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-    stroke-width=".5"
-    version="1.2"
-    viewBox="0 0 1000 736"
-    xmlns="http://www.w3.org/2000/svg"
-   >
-    <g id="features">
+    class="carte"
+    :viewBox="cadre"
+    role="group"
+    :aria-label="mode === 'mer' ? 'Carte des quais de pêche' : 'Carte des régions du Sénégal'"
+  >
+    <template v-if="mode === 'mer'">
+      <path v-for="region in regions" :key="region.id" :d="region.d" class="cote" />
+      <g
+        v-for="quai in reperes"
+        :key="quai.id"
+        :class="['quai', { 'quai--choisi': quai.id === selectedQuai }]"
+        role="button"
+        tabindex="0"
+        :aria-pressed="quai.id === selectedQuai"
+        :aria-label="`${quai.name}, risque ${quai.niveau.toLowerCase()}`"
+        @click="emit('quai-select', quai.id)"
+        @keydown.enter.prevent="emit('quai-select', quai.id)"
+        @keydown.space.prevent="emit('quai-select', quai.id)"
+      >
+        <text :x="quai.x - 20" :y="quai.y" class="quai__nom">{{ quai.name }}</text>
+        <circle :cx="quai.x" :cy="quai.y" r="13" :style="{ fill: `var(--risque-${quai.tone})` }" />
+        <text :x="quai.x" :y="quai.y + 1" :class="['quai__rang', `quai__rang--${quai.tone}`]">
+          {{ quai.rang < 0 ? '?' : quai.rang + 1 }}
+        </text>
+      </g>
+    </template>
+
+    <template v-else>
       <path
         v-for="region in regions"
         :key="region.id"
-        :id="region.id"
-        :name="region.name"
         :d="region.d"
-        :class="regionClass(region.id)"
-        @click="onRegionClick(region.id)"
-        @mouseenter="hoverRegion = region.id"
-        @mouseleave="hoverRegion = null"
+        :class="['region', { 'region--choisie': region.id === selectedRegion }]"
+        role="button"
+        tabindex="0"
+        :aria-label="region.name"
+        :aria-pressed="region.id === selectedRegion"
+        @click="emit('region-select', region.id)"
+        @keydown.enter.prevent="emit('region-select', region.id)"
+        @keydown.space.prevent="emit('region-select', region.id)"
       />
-    </g>
 
-    <!-- Labels des régions -->
-    <g id="labels">
-      <text
-        v-for="label in labels"
-        :key="label.id"
-        :x="label.cx"
-        :y="label.cy"
-        class="region-label"
-      >
-        {{ label.name }}
-      </text>
-    </g>
+      <g class="noms" aria-hidden="true">
+        <text
+          v-for="nom in NOMS"
+          :key="nom.id"
+          :x="nom.x"
+          :y="nom.y"
+          :class="{
+            'nom--choisi': nom.id === selectedRegion,
+            'nom--mer': nom.enMer,
+            'nom--petit': nom.petit,
+          }"
+        >
+          {{ nom.name }}
+        </text>
+      </g>
+    </template>
   </svg>
 </template>
 
 <style scoped>
+.carte {
+  display: block;
+  overflow: visible;
+}
+
 .region {
-  fill: #55c96b;
+  fill: var(--terre);
+  stroke: var(--eau);
+  stroke-width: 2.5;
   cursor: pointer;
-  transition: fill 0.2s ease, opacity 0.2s ease, stroke-width 0.2s ease;
+  transition: fill 0.15s ease;
+}
+.region:hover {
+  fill: var(--terre-survol);
+}
+.region:focus-visible {
+  outline: none;
+  stroke: var(--encre);
+  stroke-width: 5;
 }
 
-.region--hover {
-  opacity: 0.8;
-  fill: #55c96b;
+.region--choisie,
+.region--choisie:hover {
+  fill: var(--soleil);
 }
 
-.region--selected {
-  fill: #04240b;
-  stroke-width: 1;
+.cote {
+  fill: var(--terre);
+  stroke: var(--eau);
+  stroke-width: 1.5;
+}
+.quai {
+  cursor: pointer;
+}
+.quai:focus-visible {
+  outline: none;
+}
+.quai .quai__nom {
+  fill: var(--encre);
+  font-size: 20px;
+  font-weight: 500;
+  text-anchor: end;
+}
+.quai:hover .quai__nom,
+.quai:focus-visible .quai__nom {
+  text-decoration: underline;
+}
+.quai--choisi .quai__nom {
+  font-weight: 750;
+}
+.quai--choisi circle {
+  stroke: var(--encre);
+  stroke-width: 4;
+}
+.quai .quai__rang {
+  fill: var(--sur-risque);
+  font-size: 17px;
+  font-weight: 750;
+}
+.quai .quai__rang--medium {
+  fill: var(--sur-risque-medium);
 }
 
-.region-label {
-    font-size: 24px;
-    font-weight: 600;
-    fill: #111827;
-    text-anchor: middle;
-    dominant-baseline: middle;
-    pointer-events: none;
+.noms {
+  pointer-events: none;
+}
+text {
+  fill: #fff;
+  font-size: 21px;
+  font-weight: 600;
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+.nom--petit {
+  font-size: 17px;
+}
+.nom--mer {
+  fill: var(--encre);
+  font-size: 21px;
+  text-anchor: end;
+}
+.nom--choisi:not(.nom--mer) {
+  fill: var(--sur-soleil);
+}
+.nom--choisi {
+  font-weight: 750;
 }
 
+/* Trop petits pour être lus sur téléphone : le nom choisi est écrit au-dessus de la carte. */
 @media (max-width: 640px) {
-  .region-label {
-    font-size: 16px;
+  .noms {
+    display: none;
   }
 }
 </style>

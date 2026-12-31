@@ -64,6 +64,15 @@ export function getRegionFromCoordinates(lat, lon) {
 }
 
 /**
+ * Lieu le plus proche d'une position, avec sa distance en kilomètres.
+ */
+export function trouverPlusProche(lieux, lat, lon) {
+  return lieux
+    .map((lieu) => ({ lieu, distance: haversineDistance(lat, lon, lieu.lat, lieu.lon) }))
+    .reduce((a, b) => (b.distance < a.distance ? b : a))
+}
+
+/**
  * Calcule la distance en kilomètres entre deux points GPS avec la formule
  * de Haversine.
  */

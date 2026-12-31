@@ -24,6 +24,10 @@ const fallbackMessages = {
   timeout:             'Délai de géolocalisation dépassé : Dakar chargé par défaut.',
 }
 
+// Numéro de la dernière demande : une réponse lente ne doit pas écraser la région
+// choisie entre-temps.
+let derniereDemande = 0
+
 /**
  * Composable principal du dashboard climat.
  * Il expose l'état météo sous forme de computed et centralise les actions
@@ -76,6 +80,7 @@ export function useClimat() {
    * Sélectionne une région, charge sa météo et met à jour le store climat.
    */
   async function selectRegion(regionId) {
+    const demande = ++derniereDemande
     try {
       setSelectedRegion(regionId)
       setWeatherLoading()
@@ -84,6 +89,8 @@ export function useClimat() {
         fetchWeatherByRegion(state.region),
         fetchForecastByRegion(state.region),
       ])
+
+      if (demande !== derniereDemande) return
 
       // 1. Calcul météo + risque (setWeatherSuccess appelle calculateRiskLLM)
       await setWeatherSuccess(nextWeather, nextForecast, 'manuel')
@@ -102,7 +109,7 @@ export function useClimat() {
     //   }
 
     } catch (caughtError) {
-      setWeatherError(caughtError)
+      if (demande === derniereDemande) setWeatherError(caughtError)
     }
   }
 
@@ -127,6 +134,7 @@ export function useClimat() {
         ? fallbackMessages[result.reason]
         : 'Météo chargée depuis votre position au Sénégal.'
       await selectRegion(result.region.id)
+      if (state.selectedRegionId !== result.region.id) return
       state.source = result.source
       state.geolocationMessage = geolocationMessage
     } catch (caughtError) {
